@@ -1,7 +1,7 @@
 'use client'
 
 import Link from 'next/link'
-import { startTransition, useEffect, useMemo, useState } from 'react'
+import { startTransition, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { configureInterleavedTimeSlots } from '@/lib/actions/tournament-management.actions'
 import MatchResultModal from './MatchResultModal'
@@ -220,12 +220,14 @@ function normalizeInterleavedTimeSlots(config: unknown, matches: BracketMatch[])
 
 function serializeInterleavedTimeSlots(slots: InterleavedTimeSlot[]): string {
     return JSON.stringify(
-        slots.map((slot) => ({
-            id: slot.id,
-            startTimeMs: slot.startTimeMs,
-            label: slot.label,
-            selectedMatchIds: [...slot.selectedMatchIds].sort(),
-        }))
+        [...slots]
+            .sort((a, b) => a.startTimeMs - b.startTimeMs || a.label.localeCompare(b.label))
+            .map((slot) => ({
+                id: slot.id,
+                startTimeMs: slot.startTimeMs,
+                label: slot.label,
+                selectedMatchIds: [...slot.selectedMatchIds].sort(),
+            }))
     )
 }
 
@@ -787,6 +789,7 @@ export default function PlacementBracketPhaseView({
     const [rotationSlots, setRotationSlots] = useState<InterleavedTimeSlot[]>(initialRotationSlots)
     const initialRotationSignature = useMemo(() => serializeInterleavedTimeSlots(initialRotationSlots), [initialRotationSlots])
     const [serverRotationSignature, setServerRotationSignature] = useState(initialRotationSignature)
+    const pendingSavedRotationSignature = useRef<string | null>(null)
     const rotationSignature = useMemo(() => serializeInterleavedTimeSlots(rotationSlots), [rotationSlots])
     const hasUnsavedRotationChanges = rotationMode === 'interleaved' && rotationSignature !== serverRotationSignature
     const rotationLookup = useMemo(() => buildRotationLookup(rotationSlots), [rotationSlots])
@@ -799,10 +802,21 @@ export default function PlacementBracketPhaseView({
     useEffect(() => {
         const isDirty = rotationSignature !== serverRotationSignature
         if (isDirty) return
-        if (rotationSignature === initialRotationSignature && serverRotationSignature === initialRotationSignature) return
 
-        setRotationSlots(initialRotationSlots)
-        setServerRotationSignature(initialRotationSignature)
+        const pendingSignature = pendingSavedRotationSignature.current
+        if (pendingSignature !== null) {
+            if (initialRotationSignature === pendingSignature) {
+                pendingSavedRotationSignature.current = null
+                setRotationSlots(initialRotationSlots)
+                setServerRotationSignature(initialRotationSignature)
+            }
+            return
+        }
+
+        if (rotationSignature === serverRotationSignature && serverRotationSignature !== initialRotationSignature) {
+            setRotationSlots(initialRotationSlots)
+            setServerRotationSignature(initialRotationSignature)
+        }
     }, [initialRotationSignature, initialRotationSlots, rotationSignature, serverRotationSignature])
 
     useEffect(() => {
@@ -923,6 +937,7 @@ export default function PlacementBracketPhaseView({
             const response = await configureInterleavedTimeSlots(formData)
             setRotationSaveMessage({ success: response.success === true, message: response.message })
             if (response.success) {
+                pendingSavedRotationSignature.current = nextRotationSignature
                 setServerRotationSignature(nextRotationSignature)
                 startTransition(() => {
                     router.refresh()

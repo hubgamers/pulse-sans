@@ -60,7 +60,7 @@ export default function DashboardClientShell({
         const data = await getUserOrganizations();
         setOrganizations(data || []);
       } catch (error) {
-        console.error("Failed to fetch orgs:", error);
+        console.error("Failed to fetch orgs:", error instanceof Error ? error.message : "Erreur inconnue");
       } finally {
         setMounted(true)
       }

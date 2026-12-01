@@ -2186,7 +2186,7 @@ function buildInterleavedTimeSlotsFromMatches(matches: Array<{ id: string; sched
 }
 
 async function applyInterleavedPhasePitchAssignments(params: {
-  tx: Prisma.TransactionClient
+  tx: Pick<Prisma.TransactionClient, 'match' | 'pitch'>
   tournamentId: string
   phaseId: string
   matchTimeById: Map<string, Date>
@@ -6267,23 +6267,21 @@ export async function configureInterleavedTimeSlots(
       })
     }
 
-    await prisma.$transaction(async (tx) => {
-      await tx.phase.update({
-        where: { id: phaseId },
-        data: {
-          config: {
-            ...baseConfig,
-            interleavedTimeSlots: timeSlots,
-          } as Prisma.InputJsonValue,
-        },
-      })
+    await prisma.phase.update({
+      where: { id: phaseId },
+      data: {
+        config: {
+          ...baseConfig,
+          interleavedTimeSlots: timeSlots,
+        } as Prisma.InputJsonValue,
+      },
+    })
 
-      await applyInterleavedPhasePitchAssignments({
-        tx,
-        tournamentId,
-        phaseId,
-        matchTimeById,
-      })
+    await applyInterleavedPhasePitchAssignments({
+      tx: prisma,
+      tournamentId,
+      phaseId,
+      matchTimeById,
     })
 
     await recordTournamentAction({
@@ -6396,50 +6394,46 @@ export async function configureGroupInterleavedTimeSlots(
       return { success: false, message: 'Un match est assigne multiple fois au meme creneau.' }
     }
 
-    await prisma.$transaction(async (tx) => {
-      for (const phase of linkedPhases) {
-        const baseConfig: Prisma.InputJsonObject =
-          phase.config && typeof phase.config === 'object'
-            ? ({ ...(phase.config as Record<string, unknown>) } as Prisma.InputJsonObject)
-            : {}
+    for (const phase of linkedPhases) {
+      const baseConfig: Prisma.InputJsonObject =
+        phase.config && typeof phase.config === 'object'
+          ? ({ ...(phase.config as Record<string, unknown>) } as Prisma.InputJsonObject)
+          : {}
 
-        await tx.phase.update({
-          where: { id: phase.id },
-          data: {
-            config: {
-              ...baseConfig,
-              interleavedTimeSlots: timeSlots,
-            } as Prisma.InputJsonValue,
-          },
+      await prisma.phase.update({
+        where: { id: phase.id },
+        data: {
+          config: {
+            ...baseConfig,
+            interleavedTimeSlots: timeSlots,
+          } as Prisma.InputJsonValue,
+        },
+      })
+
+      const phaseMatchTimeById = new Map<string, Date>()
+      const phaseMatchIds = new Set<string>()
+
+      const existingMatches = await prisma.match.findMany({
+        where: { phaseId: phase.id },
+        select: { id: true },
+      })
+
+      existingMatches.forEach((match) => phaseMatchIds.add(match.id))
+
+      for (const slot of timeSlots) {
+        slot.selectedMatchIds.forEach((matchId) => {
+          if (!phaseMatchIds.has(matchId)) return
+          phaseMatchTimeById.set(matchId, new Date(slot.startTimeMs))
         })
       }
 
-      for (const phase of linkedPhases) {
-        const phaseMatchTimeById = new Map<string, Date>()
-        const phaseMatchIds = new Set<string>()
-
-        const existingMatches = await tx.match.findMany({
-          where: { phaseId: phase.id },
-          select: { id: true },
-        })
-
-        existingMatches.forEach((match) => phaseMatchIds.add(match.id))
-
-        for (const slot of timeSlots) {
-          slot.selectedMatchIds.forEach((matchId) => {
-            if (!phaseMatchIds.has(matchId)) return
-            phaseMatchTimeById.set(matchId, new Date(slot.startTimeMs))
-          })
-        }
-
-        await applyInterleavedPhasePitchAssignments({
-          tx,
-          tournamentId,
-          phaseId: phase.id,
-          matchTimeById: phaseMatchTimeById,
-        })
-      }
-    })
+      await applyInterleavedPhasePitchAssignments({
+        tx: prisma,
+        tournamentId,
+        phaseId: phase.id,
+        matchTimeById: phaseMatchTimeById,
+      })
+    }
 
     await recordTournamentAction({
       tournamentId,
